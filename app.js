@@ -706,7 +706,7 @@ function httpMessage(status, body) {
 }
 
 const GH = {
-  async req(method, path, body, { keepalive = false, c = conn() } = {}) {
+  async req(method, path, body, { keepalive = false, c = conn(), accept = 'application/vnd.github+json' } = {}) {
     const url = `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}${path}`;
     return fetch(url, {
       method,
@@ -714,7 +714,7 @@ const GH = {
       keepalive,
       headers: {
         Authorization: `Bearer ${c.token}`,
-        Accept: 'application/vnd.github+json',
+        Accept: accept,
         'X-GitHub-Api-Version': '2022-11-28',
         ...(body ? { 'Content-Type': 'application/json' } : {}),
       },
@@ -744,6 +744,25 @@ const GH = {
       // Ungültiges JSON (z. B. aus dem Kurzbefehl) soll den Sync nicht blockieren.
       return { data: { invalid: true, raw: text.slice(0, 2000) }, sha: j.sha };
     }
+  },
+  /** Datei roh als Text (für große Dateien wie Bücher; Base64-Antworten sind ab ~1 MB unzuverlässig). */
+  async getRaw(path) {
+    const res = await GH.req('GET', `/contents/${path}`, null, { accept: 'application/vnd.github.raw+json' });
+    if (res.status === 404) return null;
+    if (!res.ok) await GH.fail(res);
+    return res.text();
+  },
+  /** Text unverändert schreiben (ohne Umformatieren); liefert die neue sha. */
+  async putRaw(path, text, sha, message) {
+    const body = { message, content: b64encode(text) };
+    if (sha) body.sha = sha;
+    const res = await GH.req('PUT', `/contents/${path}`, body);
+    if (!res.ok) await GH.fail(res);
+    return (await res.json()).content.sha;
+  },
+  async deleteFile(path, sha, message) {
+    const res = await GH.req('DELETE', `/contents/${path}`, { message, sha });
+    if (!res.ok && res.status !== 404) await GH.fail(res);
   },
   /** Verzeichnis auflisten → [{ name, sha }] (leer, wenn es fehlt). */
   async listDir(path) {
@@ -775,7 +794,7 @@ function mergeLocalOver(remote, local) {
 
 function commitMessage(path) {
   if (path.startsWith('days/')) return `day: ${path.slice(5, 15)}`;
-  if (path === 'config.json') return (meta.commitMsg && meta.commitMsg[path]) || 'config: update';
+  if (path === 'config.json' || path.startsWith('books/')) return (meta.commitMsg && meta.commitMsg[path]) || (path === 'config.json' ? 'config: update' : `update: ${path}`);
   return `update: ${path}`;
 }
 
@@ -841,7 +860,8 @@ const Sync = {
         // SHA veraltet: neu laden, lokale Felder darüberlegen, erneut schreiben.
         const remote = await GH.getFile(path);
         const current = Store.get(path).data;
-        data = remote ? (path.startsWith('notes/') ? mergeNotes(remote.data, current) : mergeLocalOver(remote.data, current)) : current;
+        const merge = path.startsWith('notes/') ? mergeNotes : /^books\/.+\.state\.json$/.test(path) ? mergeBookState : mergeLocalOver;
+        data = remote ? merge(remote.data, current) : current;
         sha = remote ? remote.sha : null;
         Store.put(path, data, sha);
         if (path === 'config.json') { config = normalizeConfig(data); }
@@ -943,6 +963,7 @@ function refreshFromRemote() {
       await refreshIndex();
       try { if (await ensureNotes()) changed = true; } catch { /* Notizen sind optional */ }
       try { if (await ensureHistory()) changed = true; } catch { /* Historie ist optional */ }
+      try { if (await ensureBooks()) changed = true; } catch (e) { console.warn('Bücher:', e.message); }
       const today = logicalToday();
       if (await ensureDays(addDays(today, -14), today)) changed = true;
       Sync.offline = false;
@@ -1399,6 +1420,8 @@ function viewSetup() {
       ] : null,
       h('p', { class: 'hint' }, 'Training zählt nur, was du selbst in der App einträgst – Workouts aus Apple Health werden nicht übernommen.'),
     ]),
+
+    setupGroup('books', 'Bücher', (() => { const n = Object.keys(bookMem).length; return n ? `${n} ${n === 1 ? 'Buch' : 'Bücher'}` : 'keine'; })(), booksSetup()),
 
     setupGroup('sync', 'Sync & Daten', syncState() === 'ok' ? 'synchron' : syncState() === 'error' ? 'Fehler' : 'ausstehend', viewSync()),
 
@@ -2464,6 +2487,7 @@ function viewToday() {
       section('neg', 'Negatives', { text: (() => { const n = Object.values(day.counters || {}).reduce((a, x) => a + x, 0); return n ? `${n}×` : 'keine'; })() }, counterBlock(date, day)),
       section('tags', 'Tags', { text: (day.tags || []).map((id) => (config.dayTags.find((t) => t.id === id) || { name: id }).name).join(', ') || '–' }, dayTagBlock(date, day)),
       date === logicalToday() ? noteReminder(date) : null,
+      date === logicalToday() ? bookThought(date) : null,
       !habits.length && !metrics.length ? h('p', { class: 'empty-note' }, 'Noch nichts eingerichtet – siehe Setup.') : null,
     ));
 
@@ -3420,6 +3444,7 @@ function addNote({ text, source, tags }) {
   if (source) note.source = source;
   meta.commitMsg = Object.assign(meta.commitMsg || {}, { [notePath(month)]: `notes: add ${month}` });
   changeNotes(month, (list) => list.push(note));
+  return note;
 }
 
 function updateNote(note, patch) {
@@ -3515,6 +3540,7 @@ function exportNotesForClaude(list) {
 }
 
 function viewNotes() {
+  if (booksMode()) return viewBooks();
   const draft = LS.get('la.ui.noteDraft', { text: '', source: '' });
   const text = h('textarea', {
     class: 'note-text', rows: 3, placeholder: 'Was hast du gelernt, gehört, gelesen?',
@@ -3556,6 +3582,7 @@ function viewNotes() {
 
   return h('div', {},
     h('h1', {}, 'Erkenntnisse'),
+    notesSwitch(),
     h('div', { class: 'composer' },
       text,
       tagChips(notesUi.tags, (t) => { notesUi.tags = notesUi.tags.includes(t) ? notesUi.tags.filter((x) => x !== t) : [...notesUi.tags, t]; softRender(); }),
@@ -3674,7 +3701,7 @@ function exportJson() {
   for (const d of allDates()) days[d] = getDay(d);
   const health = {};
   for (const d of cachedDates('health')) health[d] = Store.get(healthPath(d)).data;
-  return JSON.stringify({ exportedAt: isoLocal(), repo: repoKey(), config, days, health, notes: allNotes() }, null, 2);
+  return JSON.stringify({ exportedAt: isoLocal(), repo: repoKey(), config, days, health, notes: allNotes(), bookStates: bookStatesExport() }, null, 2);
 }
 
 function exportCsv() {
@@ -3715,6 +3742,7 @@ function exportCsv() {
     if (hl.deepMin != null) add('metric', 'deep_min', hl.deepMin);
     if (hl.remMin != null) add('metric', 'rem_min', hl.remMin);
   }
+  bookCsvRows((date, key, value) => rows.push([date, 'app', 'book', key, value, '']));
   rows.splice(1, rows.length - 1, ...rows.slice(1).sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
   return rows.map((r) => r.map(esc).join(',')).join('\n') + '\n';
 }
@@ -3915,7 +3943,7 @@ function render() {
 /** Neu zeichnen, außer der Nutzer tippt gerade in ein Feld. */
 function softRender() {
   const a = document.activeElement;
-  if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT') && $('#view').contains(a)) return;
+  if (a && (a.tagName === 'INPUT' || a.tagName === 'SELECT' || a.tagName === 'TEXTAREA') && $('#view').contains(a)) return;
   const y = window.scrollY;
   render();
   window.scrollTo(0, y);
@@ -3945,6 +3973,7 @@ function init() {
   loadMeta();
   loadConfigFromCache();
   render();                      // sofort aus dem lokalen Cache, kein Ladebildschirm
+  if (conn()) loadCachedBooks().then((n) => { if (n) softRender(); });
   refreshFromRemote();
 
   document.addEventListener('visibilitychange', () => {

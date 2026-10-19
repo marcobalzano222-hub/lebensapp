@@ -53,8 +53,8 @@ Ein iOS-Kurzbefehl kann täglich Schritte, Schlaf, Gewicht, Blutdruck und Herzwe
 |---|---|
 | **Heute** | Der ganze Tag auf einer Seite: Messwerte, Gewohnheiten, Ernährung, Training, Befinden, Negatives. Abschnitte lassen sich einklappen; erledigte werden grün. Wischen nach rechts = Vortag, nach links = zurück Richtung heute; Tap auf das Datum = heute. |
 | **Auswertung** | Oben die **Lebensbilanz**: Training (eingetragene Einheiten pro Woche), Gewicht, Blutdruck, Schlaf, Befinden und Gespart (€) – gleitend über 30 Tage, mit Vergleich zum Vormonat und zu vor einem Jahr; Tap = Verlauf pro Monat über Jahre. Darunter Woche / Monat / 3 Monate: Wochen-Score (Körper, Treibstoff, Geist), Soll/Ist (Training, Schritte, Schlaf, Ernährung, Negative mit Wochenlimit, Gewohnheiten), „Was hilft mir?“ (Vergleiche, z. B. Tiefschlaf nach Meditation), Schlafphasen und Schlafrhythmus, Ruhepuls und HRV, Gewicht und Blutdruck mit 7-Tage-Trend, Durchschnitte, Gewohnheiten-Raster. |
-| **Erkenntnisse** | Kurze Notizen mit Tags (Philosophie, Ökonomie, Gesundheit, Training, Buch/Empfehlung, Idee) und optionaler Quelle. Archiv mit Suche und Tag-Filter, Bearbeiten/Löschen, „Für Claude kopieren“. Im Reiter Heute erscheint täglich eine ältere Erkenntnis. |
-| **Setup** | Aufklappbare Gruppen: Ziele, Gewohnheiten, Messwerte, Training, Ernährung, Negatives, Erkenntnisse, Apple Health, Sync & Daten (Status, „Jetzt synchronisieren“, Export JSON/CSV, „Für Claude kopieren“, Token entfernen), Allgemein. |
+| **Erkenntnisse** | Umschalter **Erkenntnisse / Bücher**. Bücher: Regal mit Fortschritt und „Weiterlesen“; je Buch Kapitel, Themen, Einstieg, eigene Notizen, Favoriten und Suche; Leseansicht mit Originaltext, „Meine Gedanken“ (Autosave), zugeklappter Deutung, ★, „Als Erkenntnis speichern“ und „Für Claude kopieren“; Wischen = vor/zurück. Erkenntnisse: kurze Notizen mit Tags (Philosophie, Ökonomie, Gesundheit, Training, Buch/Empfehlung, Idee) und optionaler Quelle. Archiv mit Suche und Tag-Filter, Bearbeiten/Löschen, „Für Claude kopieren“. Im Reiter Heute erscheint täglich eine ältere Erkenntnis. |
+| **Setup** | Aufklappbare Gruppen: Ziele, Gewohnheiten, Messwerte, Training, Ernährung, Negatives, Erkenntnisse, Apple Health, Bücher (Import, Deutung zuerst verbergen, Gedanke des Tages), Sync & Daten (Status, „Jetzt synchronisieren“, Export JSON/CSV, „Für Claude kopieren“, Token entfernen), Allgemein. |
 
 - **Kachel antippen** = erledigt, nochmal = zurück. **Lange drücken** = ausdrücklich „nicht gemacht“.
 - **Blutdruck und Gewicht** sind mit dem letzten Wert vorbelegt (grau). „Übernehmen“ oder mit −/+ korrigieren; Tap auf die Zahl öffnet den Ziffernblock.
@@ -82,6 +82,8 @@ lebensapp-data-<name>/
 ├── days/2026-10-01.json     manuelle Eingaben, eine Datei pro Tag
 ├── health/2026-10-01.json   Apple Health, geschrieben vom Kurzbefehl (die App liest nur)
 ├── history/daily.json       Health-Historie aus dem Export (tools/import_health_export.py)
+├── books/<id>.json          Buch im Schema lebensapp-book/1 (die App liest nur; lokal in IndexedDB)
+├── books/<id>.state.json    Lesestand und eigene Notizen zum Buch
 └── notes/2026-10.json       Erkenntnisse, eine Datei pro Monat
 ```
 
@@ -91,6 +93,7 @@ lebensapp-data-<name>/
 - Ernährung: `foods` und `recipes` (Anzahl Einheiten je ID) plus `foodSnap` mit den Nährwerten je Einheit zum Zeitpunkt der Eingabe, damit spätere Änderungen die Historie nicht verfälschen. Ältere Einträge (`meals`, `mealsSnapshot`, `food`) werden weiter mitgezählt.
 - `tags` = Liste von Tag-IDs (Namen in `config.dayTags`), `notes` = `{ body: "…", mind: "…" }` (Notiz je Befindens-Skala).
 - `history/daily.json` = `{ from, to, days: { "JJJJ-MM-TT": { steps, sleepMin, deepMin, remMin, coreMin, awakeMin, bed, wake, weight, bpSys, bpDia, hrv, restingHr, exerciseMin, workouts } } }`. Füllt Lücken, wo der Kurzbefehl nichts geliefert hat. Neu erzeugen: In Health „Alle Gesundheitsdaten exportieren“, entpacken, dann `python3 tools/import_health_export.py export.xml daily.json "Oura,Apple Watch von Marco"` und hochladen.
+- Bücher: `<id>.json` = `{ schema: "lebensapp-book/1", id, title, author, themes, startPath, intro, books: [{ nr, title, summary, sections: [{ id, nr, text, title, themes, keyQuote, gist, interpretation, practice, question, refs }] }] }` – Pflicht sind nur `id`, `books[].sections[].id` und `text`. Import über Setup → Bücher. `<id>.state.json` = `{ position: { sectionId, at }, sections: { "<id>": { read, fav, note, insightId, updatedAt } } }`; bei Konflikten gewinnt pro Abschnitt die jüngere Änderung. Bücher gehören nur ins private Daten-Repo, nie ins App-Repo.
 - Sparplan in `config.savings` = `{ start, rates: [{ from, perHour }], extras: [{ id, date, eur }] }`.
 - Deaktivieren im Setup löscht nichts (`active: false`); IDs bleiben beim Umbenennen stabil.
 
