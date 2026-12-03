@@ -749,3 +749,12 @@ textarea.read-note { width: 100%; min-height: 84px; padding: 10px 12px; border-r
 .program-bar { height: 6px; margin: 10px 0 8px; }
 .program-line { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
 .program-card .hint { margin: 6px 0 0; }
+
+/* Kraft: Verlauf, Vorschlag, Bestwert */
+.set-hist { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; border-top: 1px solid var(--line); padding-top: 6px; }
+.set-hist small { margin-right: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+.hist-btns { display: flex; gap: 6px; }
+.hist-btn { height: 30px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hist-btn.up { border-color: var(--accent); color: var(--accent); }
+.kg-btns .kg-val { min-width: 64px; border: 0; background: transparent; font-weight: 650; font-size: 15px; text-decoration: underline dotted; text-underline-offset: 4px; }
+.kg-btns .kg-input { width: 72px; height: 38px; text-align: center; font-weight: 650; }

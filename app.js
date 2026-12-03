@@ -208,6 +208,17 @@ function migrateConfig(cfg) {
     cfg.migrations.push('add_strength');
     changed = true;
   }
+  if (!cfg.migrations.includes('drop_plan_recipes')) {
+    // Plan-Rezepte vom 03.12.2026 wieder raus; „Rind mager“ als Lebensmittel ergänzen
+    cfg.recipes = cfg.recipes.filter((r) => !String(r.id).startsWith('plan_'));
+    cfg.foods = cfg.foods.filter((f) => !OLD_PLAN_FOODS.includes(f.id));
+    const lean = cfg.foods.find((f) => f.id === 'beef_lean');
+    const def = DEFAULT_FOODS.find((f) => f.id === 'beef_lean');
+    if (lean) Object.assign(lean, { name: def.name, unit: def.unit, kcal: def.kcal, protein: def.protein, fat: def.fat, carbs: def.carbs });
+    else { const at = cfg.foods.findIndex((f) => f.id === 'beef_mince'); cfg.foods.splice(at >= 0 ? at + 1 : cfg.foods.length, 0, clone(def)); }
+    cfg.migrations.push('drop_plan_recipes');
+    changed = true;
+  }
   if (!cfg.migrations.includes('add_counters')) {
     for (const c of DEFAULT_CONFIG.counters) if (!cfg.counters.some((x) => x.id === c.id)) cfg.counters.push({ ...c });
     cfg.migrations.push('add_counters');
@@ -1236,7 +1247,7 @@ function viewSetup() {
       textEl(it.name, (v) => { if (v.trim()) { it.name = v.trim(); commitConfig('exercises'); } }, { 'aria-label': 'Name' })),
     h('div', { class: 'row-opts' },
       selectEl({ pull: 'Pull', push: 'Push', both: 'Beide' }, it.day || 'both', (v) => { it.day = v; commitConfig('exercises'); }),
-      h('label', { class: 'inline' }, 'Schritt', selectEl({ 1: '1 kg', 2: '2 kg', 2.5: '2,5 kg', 5: '5 kg', 10: '10 kg' }, it.step || 5, (v) => { it.step = Number(v); commitConfig('exercises'); })),
+      h('label', { class: 'inline' }, 'Schritt kg', numEl(it.step || 5, (v) => { if (v > 0) { it.step = round(v, 2); commitConfig('exercises'); } }, { decimal: true })),
       h('label', { class: 'inline' }, 'Wdh', numEl(it.reps || 10, (v) => { if (v) { it.reps = Math.round(v); commitConfig('exercises'); } })),
       h('button', { type: 'button', class: `toggle${isActive(it) ? ' on' : ''}`, onclick: () => { it.active = !isActive(it); commitConfig('exercises', true); } }, isActive(it) ? 'Aktiv' : 'Inaktiv')));
   const exGroups = Object.entries(MUSCLE_GROUPS).map(([g, label]) => {
@@ -1848,6 +1859,35 @@ function setReps(date, ex, value) {
 /** Geschätztes Maximum (Epley) eines Satzes – macht mehr Wiederholungen bei gleichem Gewicht als Fortschritt sichtbar. */
 const e1rm = (w, r) => (w == null ? null : r ? w * (1 + r / 30) : w);
 
+/** Verlauf einer Übung vor date: letzte Einheit (Sätze) und Bestwert (schwerstes Gewicht, bei Gleichstand mehr Wdh). */
+function exHistory(ex, date) {
+  let last = null, best = null;
+  for (const d of cachedDates('days').filter((x) => x < date).reverse()) {
+    const e = ((getDay(d) || {}).strength || []).find((x) => x.id === ex.id);
+    if (!e || !e.sets.length) continue;
+    const sets = e.sets.map((w, i) => [w, (e.reps || [])[i]]).filter(([w]) => w != null);
+    if (!sets.length) continue;
+    if (!last) last = { date: d, sets };
+    for (const [w, r] of sets) {
+      if (!best || w > best.w || (w === best.w && (r || 0) > (best.r || 0))) best = { w, r, date: d };
+    }
+  }
+  return { last, best };
+}
+
+/** Vorschlag fürs nächste Gewicht: Zielwiederholungen in allen Sätzen geschafft → +1 Schritt, sonst gleich. */
+function suggestWeight(ex, hist) {
+  if (!hist.last) return null;
+  const top = Math.max(...hist.last.sets.map(([w]) => w));
+  if (!top) return null;
+  const target = ex.reps || 10;
+  const topSets = hist.last.sets.filter(([w]) => w === top);
+  const allReached = topSets.every(([, r]) => r != null && r >= target);
+  return { w: allReached ? round(top + (ex.step || 5), 1) : top, up: allReached };
+}
+
+const kgTxt = (w) => (w === 0 ? 'KG' : fmtNum(w, w % 1 ? 1 : 0));
+
 /** Sätze pro Muskelgruppe über gezählte Tage. */
 function setsByGroup(dates) {
   const out = {};
@@ -1908,15 +1948,36 @@ function strengthPanel(date, day) {
           }, `${w == null ? '?' : w === 0 ? 'KG' : fmtNum(w, w % 1 ? 1 : 0)}${(e.reps || [])[i] != null ? `×${e.reps[i]}` : ''}`)))),
         unknown ? input : h('div', { class: 'kg-btns' },
           h('button', { type: 'button', onclick: () => setWeight(date, ex, Math.max(0, round(last - step, 1))) }, `−${fmtNum(step, step % 1 ? 1 : 0)}`),
-          h('span', {}, fmtKg(last)),
+          todayUi.kgEdit === ex.id ? (() => {
+            const inp = h('input', {
+              type: 'text', inputmode: 'decimal', class: 'kg-input', value: fmtNum(last, last % 1 ? 1 : 0), 'aria-label': `Gewicht ${ex.name}`,
+              onchange: (ev) => { const v = parseNum(ev.target.value); todayUi.kgEdit = null; if (v != null && v >= 0) setWeight(date, ex, round(v, 2)); else softRender(); },
+              onblur: () => { if (todayUi.kgEdit === ex.id) { todayUi.kgEdit = null; softRender(); } },
+              onkeydown: (ev) => { if (ev.key === 'Enter') ev.target.blur(); },
+            });
+            setTimeout(() => { if (document.body.contains(inp)) { inp.focus(); inp.select(); } }, 40);
+            return inp;
+          })() : h('button', { type: 'button', class: 'kg-val', title: 'Tippen = Gewicht genau eingeben', onclick: () => { todayUi.kgEdit = ex.id; softRender(); } }, fmtKg(last)),
           h('button', { type: 'button', onclick: () => setWeight(date, ex, round(last + step, 1)) }, `+${fmtNum(step, step % 1 ? 1 : 0)}`),
           h('button', { type: 'button', onclick: () => setWeight(date, ex, round(last + step * 2, 1)) }, `+${fmtNum(step * 2, (step * 2) % 1 ? 1 : 0)}`)),
         lastRep != null ? h('div', { class: 'kg-btns reps' },
           h('button', { type: 'button', 'aria-label': 'Eine Wiederholung weniger', onclick: () => setReps(date, ex, lastRep - 1) }, '−1'),
           h('span', {}, `${lastRep} Wdh`),
-          h('button', { type: 'button', 'aria-label': 'Eine Wiederholung mehr', onclick: () => setReps(date, ex, lastRep + 1) }, '+1')) : null);
+          h('button', { type: 'button', 'aria-label': 'Eine Wiederholung mehr', onclick: () => setReps(date, ex, lastRep + 1) }, '+1')) : null,
+        (() => {
+          const hist = exHistory(ex, date);
+          if (!hist.last && !hist.best) return null;
+          const sug = suggestWeight(ex, hist);
+          const use = (w) => () => { haptic(); setWeight(date, ex, w); };
+          return h('div', { class: 'set-hist' },
+            hist.last ? h('span', {}, h('small', {}, `Zuletzt ${formatDateShort(hist.last.date)}`), hist.last.sets.map(([w, r]) => `${kgTxt(w)}${r != null ? `×${r}` : ''}`).join(' · ')) : null,
+            h('span', { class: 'hist-btns' },
+              sug && sug.w > 0 ? h('button', { type: 'button', class: `hist-btn${sug.up ? ' up' : ''}`, onclick: use(sug.w) }, sug.up ? `↑ ${kgTxt(sug.w)} kg` : `= ${kgTxt(sug.w)} kg`) : null,
+              hist.best && hist.best.w > 0 ? h('button', { type: 'button', class: 'hist-btn', onclick: use(hist.best.w), title: `Bestwert vom ${formatDateShort(hist.best.date)}` },
+                `Max ${kgTxt(hist.best.w)}${hist.best.r != null ? `×${hist.best.r}` : ''}`) : null));
+        })());
     })) : h('p', { class: 'hint' }, 'Tap auf eine Übung = 1 Satz mit deinem üblichen Gewicht. Langer Druck = Satz zurück.'),
-    done.length ? h('p', { class: 'hint' }, 'Satz antippen = diesen Satz löschen · 🗑 = ganze Übung löschen') : null,
+    done.length ? h('p', { class: 'hint' }, 'kg antippen = genau eingeben · ↑ = Vorschlag fürs Steigern · Max = dein Bestwert · Satz antippen = löschen') : null,
 
     groups.map((g) => [
       h('p', { class: 'subhead' }, g === 'legs' ? `Beine · ${legSets} Sätze heute` : MUSCLE_GROUPS[g]),
@@ -1925,7 +1986,9 @@ function strengthPanel(date, day) {
         const cur = n ? done.find((e) => e.id === ex.id) : null;
         const kg = cur ? cur.sets.slice(-1)[0] : lastWeight(ex, date);
         const reps = cur && cur.reps ? cur.reps.slice(-1)[0] : lastReps(ex, date);
-        return foodChip(ex.name, `${fmtKg(kg)}${kg != null ? ` × ${reps}` : ''}`, n,
+        const best = exHistory(ex, date).best;
+        const maxTxt = best && best.w > 0 && kg != null && best.w > kg ? ` · max ${kgTxt(best.w)}` : '';
+        return foodChip(ex.name, `${fmtKg(kg)}${kg != null ? ` × ${reps}` : ''}${maxTxt}`, n,
           () => addSet(date, ex), () => removeSet(date, ex));
       })),
     ]),
@@ -2011,6 +2074,7 @@ const DEFAULT_FOODS = [
   ['chicken', 'Hähnchen', 'protein', '50 g', 55, 12, 0.7, 0],
   ['turkey', 'Pute', 'protein', '50 g', 53, 12, 0.5, 0],
   ['beef_mince', 'Rinderhack', 'protein', '50 g', 108, 9.5, 7.5, 0],
+  ['beef_lean', 'Rind mager', 'protein', '50 g', 58, 11, 1.5, 0],
   ['steak', 'Rindersteak', 'protein', '50 g', 62, 11, 2, 0],
   ['patty', 'Burger-Patty', 'protein', '1 Patty', 290, 23, 21, 0],
   ['chicken_sausage', 'Hähnchen-Bratwurst', 'protein', '1 Wurst', 190, 15, 14, 1],
@@ -2150,44 +2214,15 @@ const fmtMacro = (m) => `${fmtNum(m.kcal)} kcal · P ${fmtNum(m.protein)} · F $
 // ---------- Programm (z. B. 12-Wochen-Plan) ----------
 // config.program = { name, start, weeks, startWeight, targetWeight } – pro Person, nur über Setup angelegt.
 
-// Zusätzliche Lebensmittel für die Plan-Rezepte: [id, Name, Kategorie, Einheit, kcal, Protein, Fett, Carbs]
-const PLAN_FOODS = [
-  ['quark', 'Magerquark', 'protein', '50 g', 34, 6, 0.1, 2],
-  ['beef_lean', 'Rinderhack 5 %', 'protein', '50 g', 64, 10.5, 2.5, 0],
-  ['kidney', 'Kidneybohnen', 'carbs', '50 g (abgetropft)', 47, 3.5, 0.3, 6.5],
-  ['corn', 'Mais', 'carbs', '50 g (abgetropft)', 40, 1.4, 0.6, 7],
-  ['tomato_can', 'Gehackte Tomaten', 'veg', '100 g', 22, 1.2, 0.2, 3.5],
-  ['onion', 'Zwiebel', 'veg', '1 Stück', 30, 1, 0.1, 6],
-  ['bell_pepper', 'Paprika', 'veg', '100 g', 30, 1, 0.3, 5],
-].map(([id, name, cat, unit, kcal, protein, fat, carbs]) => ({ id, name, cat, unit, kcal, protein, fat, carbs, active: true }));
+// Frühere Plan-Rezepte (Dez. 2026) – werden per Migration wieder entfernt
+const OLD_PLAN_FOODS = ['quark', 'kidney', 'corn', 'tomato_can', 'onion', 'bell_pepper'];
 
-// Rezepte des Plans (Mengen in Einheiten der Lebensmittel)
-const PLAN_RECIPES = [
-  { id: 'plan_oats', name: 'Overnight-Oats', items: { skyr: 6, oats: 4, whey: 0.5, berries: 3, nuts: 1.5 } },
-  { id: 'plan_muffins', name: '4 Eiermuffins + Brot', items: { egg: 3.33, cottage: 1.67, ham: 1.33, veggies: 1, bread: 1 } },
-  { id: 'plan_chili', name: 'Chili mit Reis', items: { beef_lean: 3.75, kidney: 1.25, corn: 0.7, tomato_can: 2, onion: 0.5, bell_pepper: 0.75, rice: 1.6, skyr: 0.6 } },
-  { id: 'plan_bowl', name: 'Hähnchen-Reis-Bowl', items: { chicken: 3.6, rice: 2.4, broccoli: 1.25, bell_pepper: 1.25, olive_oil: 1 } },
-  { id: 'plan_snack', name: 'Quark + Apfel', items: { quark: 5, fruit: 1 } },
-  { id: 'plan_burger', name: 'Burger-Bowl', items: { beef_lean: 4, salad: 2, cucumber: 1, tomato: 2, potato: 1.5, skyr: 2, sauce: 0.5 } },
-  { id: 'plan_salmon', name: 'Ofenlachs + Blechgemüse', items: { salmon: 3, zucchini: 2, bell_pepper: 1.5, onion: 1, olive_oil: 0.33, potato: 1.5, skyr: 2, cucumber: 0.5 } },
-  { id: 'plan_omelett', name: 'Big Omelett', items: { egg: 4, cottage: 2, ham: 2, spinach: 2, mushrooms: 1, tomato: 1, butter: 0.5, bread: 1 } },
-];
-
-/** Plan übernehmen: Programm, fehlende Lebensmittel, Rezepte, Zähler, Pause-Modus, Ernährungsziele. Vorhandenes bleibt. */
+/** Plan übernehmen: Programm, Zähler, Pause-Modus, Ernährungsziele. Vorhandenes bleibt. */
 function applyPlan12w() {
   const c = config;
   const today = logicalToday();
   const w = lastMetricValue(metricById('weight') || { id: 'weight' }, today, 14);
   c.program = c.program || { name: '12-Wochen-Plan', start: today, weeks: 12, startWeight: typeof w === 'number' ? round(w, 1) : 110, targetWeight: 100 };
-  const ensureFood = (id) => {
-    if (c.foods.some((f) => f.id === id)) return;
-    const f = PLAN_FOODS.find((x) => x.id === id) || DEFAULT_FOODS.find((x) => x.id === id);
-    if (f) c.foods.push(clone(f));
-  };
-  for (const r of PLAN_RECIPES) {
-    Object.keys(r.items).forEach(ensureFood);
-    if (!c.recipes.some((x) => x.id === r.id)) c.recipes.push({ ...clone(r), active: true });
-  }
   if (!c.counters.some((x) => x.id === 'treat_meal')) c.counters.push({ id: 'treat_meal', name: 'Genuss-Mahlzeit', active: true });
   if (!c.counters.some((x) => x.id === 'no_hunger')) c.counters.push({ id: 'no_hunger', name: 'Ohne Hunger gegessen', active: true });
   if (c.targets.weekly.treat_meal_max == null) c.targets.weekly.treat_meal_max = 2;
@@ -2255,7 +2290,7 @@ function programSetup() {
   const p = c.program;
   if (!p) {
     return [
-      h('p', { class: 'hint' }, '12 Wochen: Start heute, Ziel −10 kg. Legt Rezepte (Oats, Chili, Bowl, Burger-Bowl, Lachs, Omelett, Snack), Ziele (2.400 kcal, 175 g Protein), die Zähler „Genuss-Mahlzeit“ (max. 2/Woche) und „Ohne Hunger gegessen“ sowie den Pause-Modus „Feiertage“ an. Vorhandenes bleibt erhalten.'),
+      h('p', { class: 'hint' }, '12 Wochen: Start heute, Ziel −10 kg. Setzt die Ziele (2.400 kcal, 175 g Protein), die Zähler „Genuss-Mahlzeit“ (max. 2/Woche) und „Ohne Hunger gegessen“ sowie den Pause-Modus „Feiertage“ an. Vorhandenes bleibt erhalten.'),
       h('button', { type: 'button', class: 'btn primary', onclick: applyPlan12w }, '12-Wochen-Plan übernehmen'),
     ];
   }
