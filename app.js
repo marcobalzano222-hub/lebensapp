@@ -1296,6 +1296,8 @@ function viewSetup() {
     h('h1', {}, 'Setup'),
     firstRun ? h('p', { class: 'muted' }, 'Die Standardkonfiguration ist angelegt. Passe sie an; jede Änderung wird automatisch gespeichert.') : null,
 
+    setupGroup('program', 'Programm', c.program ? `${c.program.name} · ab ${formatDateShort(c.program.start)}` : 'keins aktiv', programSetup()),
+
     setupGroup('goals', 'Ziele', 'Ernährung, Schritte, Schlaf, Training', [
       h('p', { class: 'hint' }, 'Tagesziele Ernährung'),
       h('div', { class: 'pair' }, dailyField('kcal', 'kcal'), dailyField('protein', 'Protein (g)'), dailyField('fat', 'Fett (g)'), dailyField('carbs', 'Carbs max. (g)')),
@@ -2145,6 +2147,135 @@ function foodUsage(before) {
 
 const fmtMacro = (m) => `${fmtNum(m.kcal)} kcal · P ${fmtNum(m.protein)} · F ${fmtNum(m.fat)} · KH ${fmtNum(m.carbs)}`;
 
+// ---------- Programm (z. B. 12-Wochen-Plan) ----------
+// config.program = { name, start, weeks, startWeight, targetWeight } – pro Person, nur über Setup angelegt.
+
+// Zusätzliche Lebensmittel für die Plan-Rezepte: [id, Name, Kategorie, Einheit, kcal, Protein, Fett, Carbs]
+const PLAN_FOODS = [
+  ['quark', 'Magerquark', 'protein', '50 g', 34, 6, 0.1, 2],
+  ['beef_lean', 'Rinderhack 5 %', 'protein', '50 g', 64, 10.5, 2.5, 0],
+  ['kidney', 'Kidneybohnen', 'carbs', '50 g (abgetropft)', 47, 3.5, 0.3, 6.5],
+  ['corn', 'Mais', 'carbs', '50 g (abgetropft)', 40, 1.4, 0.6, 7],
+  ['tomato_can', 'Gehackte Tomaten', 'veg', '100 g', 22, 1.2, 0.2, 3.5],
+  ['onion', 'Zwiebel', 'veg', '1 Stück', 30, 1, 0.1, 6],
+  ['bell_pepper', 'Paprika', 'veg', '100 g', 30, 1, 0.3, 5],
+].map(([id, name, cat, unit, kcal, protein, fat, carbs]) => ({ id, name, cat, unit, kcal, protein, fat, carbs, active: true }));
+
+// Rezepte des Plans (Mengen in Einheiten der Lebensmittel)
+const PLAN_RECIPES = [
+  { id: 'plan_oats', name: 'Overnight-Oats', items: { skyr: 6, oats: 4, whey: 0.5, berries: 3, nuts: 1.5 } },
+  { id: 'plan_muffins', name: '4 Eiermuffins + Brot', items: { egg: 3.33, cottage: 1.67, ham: 1.33, veggies: 1, bread: 1 } },
+  { id: 'plan_chili', name: 'Chili mit Reis', items: { beef_lean: 3.75, kidney: 1.25, corn: 0.7, tomato_can: 2, onion: 0.5, bell_pepper: 0.75, rice: 1.6, skyr: 0.6 } },
+  { id: 'plan_bowl', name: 'Hähnchen-Reis-Bowl', items: { chicken: 3.6, rice: 2.4, broccoli: 1.25, bell_pepper: 1.25, olive_oil: 1 } },
+  { id: 'plan_snack', name: 'Quark + Apfel', items: { quark: 5, fruit: 1 } },
+  { id: 'plan_burger', name: 'Burger-Bowl', items: { beef_lean: 4, salad: 2, cucumber: 1, tomato: 2, potato: 1.5, skyr: 2, sauce: 0.5 } },
+  { id: 'plan_salmon', name: 'Ofenlachs + Blechgemüse', items: { salmon: 3, zucchini: 2, bell_pepper: 1.5, onion: 1, olive_oil: 0.33, potato: 1.5, skyr: 2, cucumber: 0.5 } },
+  { id: 'plan_omelett', name: 'Big Omelett', items: { egg: 4, cottage: 2, ham: 2, spinach: 2, mushrooms: 1, tomato: 1, butter: 0.5, bread: 1 } },
+];
+
+/** Plan übernehmen: Programm, fehlende Lebensmittel, Rezepte, Zähler, Pause-Modus, Ernährungsziele. Vorhandenes bleibt. */
+function applyPlan12w() {
+  const c = config;
+  const today = logicalToday();
+  const w = lastMetricValue(metricById('weight') || { id: 'weight' }, today, 14);
+  c.program = c.program || { name: '12-Wochen-Plan', start: today, weeks: 12, startWeight: typeof w === 'number' ? round(w, 1) : 110, targetWeight: 100 };
+  const ensureFood = (id) => {
+    if (c.foods.some((f) => f.id === id)) return;
+    const f = PLAN_FOODS.find((x) => x.id === id) || DEFAULT_FOODS.find((x) => x.id === id);
+    if (f) c.foods.push(clone(f));
+  };
+  for (const r of PLAN_RECIPES) {
+    Object.keys(r.items).forEach(ensureFood);
+    if (!c.recipes.some((x) => x.id === r.id)) c.recipes.push({ ...clone(r), active: true });
+  }
+  if (!c.counters.some((x) => x.id === 'treat_meal')) c.counters.push({ id: 'treat_meal', name: 'Genuss-Mahlzeit', active: true });
+  if (!c.counters.some((x) => x.id === 'no_hunger')) c.counters.push({ id: 'no_hunger', name: 'Ohne Hunger gegessen', active: true });
+  if (c.targets.weekly.treat_meal_max == null) c.targets.weekly.treat_meal_max = 2;
+  if (!c.pauseModes.some((p) => p.id === 'holiday')) c.pauseModes.push({ id: 'holiday', name: 'Feiertage' });
+  c.targets.daily.kcal = 2400;
+  c.targets.daily.protein = 175;
+  if (c.targets.daily.steps == null) c.targets.daily.steps = 8000;
+  commitConfig('program', true);
+}
+
+/** Gewicht-Durchschnitt der 7 Tage bis einschließlich date (nur Tage mit Wert). */
+function weightAvg7(date) {
+  const m = metricById('weight') || { id: 'weight' };
+  const vals = [];
+  for (let i = 0; i < 7; i++) { const v = metricOn(m, addDays(date, -i)); if (typeof v === 'number') vals.push(v); }
+  return vals.length ? { avg: avg(vals), n: vals.length } : null;
+}
+
+function programInfo(date) {
+  const p = config.program;
+  if (!p || !p.start) return null;
+  const weeks = p.weeks || 12;
+  const end = addDays(p.start, weeks * 7 - 1);
+  const dayNr = Math.round((parseYmd(date) - parseYmd(p.start)) / 86400000);
+  if (dayNr < 0 || date > addDays(end, 14)) return null;
+  const total = weeks * 7 - 1;
+  const soll = p.startWeight - (p.startWeight - p.targetWeight) * Math.min(1, dayNr / total);
+  const cur = weightAvg7(date);
+  // Tempo: Wochenschnitt jetzt gegen den vor 14 Tagen
+  let pace = null;
+  if (dayNr >= 14) {
+    const before = weightAvg7(addDays(date, -14));
+    if (cur && before && cur.n >= 3 && before.n >= 3) pace = (before.avg - cur.avg) / 2;
+  }
+  return { p, end, week: Math.min(weeks, Math.floor(dayNr / 7) + 1), weeks, dayNr, soll, cur, pace, done: date > end };
+}
+
+function programCard(date) {
+  const x = programInfo(date);
+  if (!x) return null;
+  const { p, cur, pace } = x;
+  const lost = cur ? p.startWeight - cur.avg : null;
+  const share = cur ? Math.max(0, Math.min(1, lost / (p.startWeight - p.targetWeight))) : 0;
+  const diff = cur ? cur.avg - x.soll : null;
+  let advice = null;
+  if (pace != null) {
+    if (pace < 0.5) advice = `Tempo ${fmtNum(pace, 1)} kg/Woche – zu langsam: ca. 200 kcal weniger (abends die Beilage weglassen).`;
+    else if (pace > 1.3) advice = `Tempo ${fmtNum(pace, 1)} kg/Woche – schneller als nötig: Protein hoch halten, ggf. 100–200 kcal mehr.`;
+    else advice = `Tempo ${fmtNum(pace, 1)} kg/Woche – passt.`;
+  }
+  return h('div', { class: 'card program-card' },
+    h('div', { class: 'program-head' },
+      h('b', {}, p.name || 'Programm'),
+      h('small', {}, x.done ? 'abgeschlossen' : `Woche ${x.week}/${x.weeks} · bis ${formatDateShort(x.end)}`)),
+    h('div', { class: 'progress program-bar', role: 'presentation' }, h('i', { style: `width:${Math.round(share * 100)}%` })),
+    h('p', { class: 'program-line' }, cur
+      ? `Ø 7 Tage ${fmtNum(cur.avg, 1)} kg · Soll ${fmtNum(x.soll, 1)} kg (${diff <= 0 ? 'im Plan' : `+${fmtNum(diff, 1)} kg`}) · ${lost >= 0 ? '−' : '+'}${fmtNum(Math.abs(lost), 1)} kg seit Start`
+      : `Start ${fmtNum(p.startWeight, 1)} kg → Ziel ${fmtNum(p.targetWeight, 1)} kg · Gewicht morgens eintragen`),
+    advice ? h('p', { class: 'hint' }, advice) : null,
+    h('p', { class: 'hint' }, 'Vor jedem Essen außerhalb des Plans: Hunger oder Beschäftigung?'));
+}
+
+function programSetup() {
+  const c = config;
+  const p = c.program;
+  if (!p) {
+    return [
+      h('p', { class: 'hint' }, '12 Wochen: Start heute, Ziel −10 kg. Legt Rezepte (Oats, Chili, Bowl, Burger-Bowl, Lachs, Omelett, Snack), Ziele (2.400 kcal, 175 g Protein), die Zähler „Genuss-Mahlzeit“ (max. 2/Woche) und „Ohne Hunger gegessen“ sowie den Pause-Modus „Feiertage“ an. Vorhandenes bleibt erhalten.'),
+      h('button', { type: 'button', class: 'btn primary', onclick: applyPlan12w }, '12-Wochen-Plan übernehmen'),
+    ];
+  }
+  const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+  return [
+    field('Name', textEl(p.name, (v) => { p.name = v.trim() || '12-Wochen-Plan'; commitConfig('program', true); })),
+    field('Start', h('input', { type: 'date', value: p.start, onchange: (e) => { if (e.target.value) { p.start = e.target.value; commitConfig('program', true); } } })),
+    field('Wochen', numEl(p.weeks, (v) => { if (v > 0) { p.weeks = Math.round(v); commitConfig('program', true); } })),
+    field('Startgewicht (kg)', numEl(p.startWeight, (v) => { if (v > 0) { p.startWeight = v; commitConfig('program', true); } }, { decimal: true })),
+    field('Zielgewicht (kg)', numEl(p.targetWeight, (v) => { if (v > 0) { p.targetWeight = v; commitConfig('program', true); } }, { decimal: true })),
+    h('button', {
+      type: 'button', class: 'btn',
+      onclick: () => {
+        if (setupUi.programEnd) { setupUi.programEnd = false; delete c.program; commitConfig('program', true); }
+        else { setupUi.programEnd = true; softRender(); }
+      },
+    }, setupUi.programEnd ? 'Wirklich beenden? Nochmal tippen' : 'Programm beenden'),
+  ];
+}
+
 /** Chip: Tap = +1, langer Druck = −1. */
 function foodChip(label, sub, n, onAdd, onRemove) {
   const btn = h('button', { type: 'button', class: `food-chip${n ? ' on' : ''}` },
@@ -2471,6 +2602,7 @@ function viewToday() {
 
     h('div', { class: `checkin${paused ? ' paused' : ''}` },
       paused ? h('p', { class: 'paused-note' }, 'Pause-Tag: zählt nicht in Durchschnitte und Wochenziele. Eingaben sind trotzdem möglich.') : null,
+      programCard(date),
       healthButton(date, today),
       lastNightSection(date),
       section('measures', 'Messwerte', countSum('measures'), measures.map((m) => metricBlock(m, date))),

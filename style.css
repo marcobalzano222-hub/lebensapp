@@ -741,3 +741,11 @@ textarea.read-note { width: 100%; min-height: 84px; padding: 10px 12px; border-r
 .read-nav { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 18px 0 8px; }
 .reminder.thought p { font-family: "Iowan Old Style", "Palatino", Georgia, serif; font-size: 16px; }
 .hidden-file { display: none; }
+
+/* Programm-Karte (Heute) */
+.program-card { margin-bottom: 12px; }
+.program-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.program-head small { color: var(--muted); font-size: 12px; }
+.program-bar { height: 6px; margin: 10px 0 8px; }
+.program-line { margin: 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.program-card .hint { margin: 6px 0 0; }
