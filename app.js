@@ -1859,31 +1859,50 @@ function setReps(date, ex, value) {
 /** Geschätztes Maximum (Epley) eines Satzes – macht mehr Wiederholungen bei gleichem Gewicht als Fortschritt sichtbar. */
 const e1rm = (w, r) => (w == null ? null : r ? w * (1 + r / 30) : w);
 
-/** Verlauf einer Übung vor date: letzte Einheit (Sätze) und Bestwert (schwerstes Gewicht, bei Gleichstand mehr Wdh). */
-function exHistory(ex, date) {
-  let last = null, best = null;
+/** Verlauf je Satz-Nummer vor date: letzte Einheit und bester Satz (Volumen = kg × Wdh) an dieser Position. */
+function exSetHistory(ex, date) {
+  let last = null;
+  const best = [];
   for (const d of cachedDates('days').filter((x) => x < date).reverse()) {
     const e = ((getDay(d) || {}).strength || []).find((x) => x.id === ex.id);
     if (!e || !e.sets.length) continue;
-    const sets = e.sets.map((w, i) => [w, (e.reps || [])[i]]).filter(([w]) => w != null);
-    if (!sets.length) continue;
-    if (!last) last = { date: d, sets };
-    for (const [w, r] of sets) {
-      if (!best || w > best.w || (w === best.w && (r || 0) > (best.r || 0))) best = { w, r, date: d };
-    }
+    const sets = e.sets.map((w, i) => ({ w, r: (e.reps || [])[i] }));
+    if (!last && sets.some((s) => s.w != null)) last = { date: d, sets };
+    sets.forEach((s, i) => {
+      if (s.w == null || s.r == null) return;
+      const v = setVol(s);
+      const b = best[i];
+      if (!b || v > setVol(b) || (v === setVol(b) && s.w > b.w)) best[i] = { ...s, date: d };
+    });
   }
   return { last, best };
 }
+/** Volumen eines Satzes; Körpergewicht (0 kg) zählt nur über Wiederholungen. */
+const setVol = (s) => (s.w ? s.w * (s.r || 0) : (s.r || 0));
 
-/** Vorschlag fürs nächste Gewicht: Zielwiederholungen in allen Sätzen geschafft → +1 Schritt, sonst gleich. */
-function suggestWeight(ex, hist) {
-  if (!hist.last) return null;
-  const top = Math.max(...hist.last.sets.map(([w]) => w));
-  if (!top) return null;
-  const target = ex.reps || 10;
-  const topSets = hist.last.sets.filter(([w]) => w === top);
-  const allReached = topSets.every(([, r]) => r != null && r >= target);
-  return { w: allReached ? round(top + (ex.step || 5), 1) : top, up: allReached };
+/** Satz i heute setzen (fehlende Sätze davor werden aufgefüllt). */
+function setSetAt(date, ex, i, patch) {
+  updateStrength(date, (list) => {
+    let e = list.find((x) => x.id === ex.id);
+    if (!e) { e = { id: ex.id, sets: [], reps: [] }; list.push(e); }
+    while (e.sets.length <= i) { e.sets.push(e.sets.length ? e.sets[e.sets.length - 1] : null); e.reps.push(e.reps.length ? e.reps[e.reps.length - 1] : null); }
+    if ('w' in patch) e.sets[i] = patch.w;
+    if ('r' in patch) e.reps[i] = patch.r;
+  });
+  softRender();
+}
+
+/** Nächsten Satz anlegen: Werte vom letzten Mal an dieser Position, sonst wie der vorige Satz heute. */
+function addNextSet(date, ex) {
+  haptic();
+  const today = ((getDay(date) || {}).strength || []).find((x) => x.id === ex.id);
+  const i = today ? today.sets.length : 0;
+  const hist = exSetHistory(ex, date);
+  const prev = hist.last && hist.last.sets[i];
+  const w = prev && prev.w != null ? prev.w : today && i ? today.sets[i - 1] : lastWeight(ex, date);
+  const r = prev && prev.r != null ? prev.r : today && i ? today.reps[i - 1] : lastReps(ex, date);
+  todayUi.lastExercise = ex.id;
+  setSetAt(date, ex, i, { w, r });
 }
 
 const kgTxt = (w) => (w === 0 ? 'KG' : fmtNum(w, w % 1 ? 1 : 0));
@@ -1912,6 +1931,56 @@ function suggestedStrengthDay(date) {
   return 'pull';
 }
 
+/** Karte einer Übung: offen als Satz-Tabelle (Heute · Zuletzt · Bestes), sonst eine Zeile. */
+function exerciseCard(date, ex, e) {
+  const open = todayUi.lastExercise === ex.id;
+  const hist = exSetHistory(ex, date);
+  const fmtSet = (s) => (s && s.w != null ? `${kgTxt(s.w)}${s.r != null ? ` × ${s.r}` : ''}` : '–');
+  const volToday = e.sets.reduce((a, w, i) => a + setVol({ w, r: e.reps[i] }), 0);
+  const volLast = hist.last ? hist.last.sets.reduce((a, s) => a + setVol(s), 0) : null;
+  const head = h('button', { type: 'button', class: 'ex-head', onclick: () => { todayUi.lastExercise = open ? null : ex.id; softRender(); } },
+    h('b', {}, ex.name),
+    h('small', {}, `${e.sets.length} ${e.sets.length === 1 ? 'Satz' : 'Sätze'}${volToday ? ` · ${fmtNum(Math.round(volToday))} kg Vol.` : ''}`),
+    h('span', { class: 'chev', 'aria-hidden': 'true' }, open ? '⌃' : '⌄'));
+  if (!open) return h('div', { class: 'ex-card' }, head);
+
+  const rows = Math.max(e.sets.length, hist.last ? hist.last.sets.length : 0);
+  const numInput = (value, label, onSet, decimal) => h('input', {
+    type: 'text', inputmode: decimal ? 'decimal' : 'numeric', class: 'cell-input', 'aria-label': label,
+    value: value == null ? '' : fmtNum(value, value % 1 ? (decimal ? 2 : 0) : 0).replace(/\./g, ''),
+    onfocus: (ev) => ev.target.select(),
+    onchange: (ev) => { const v = parseNum(ev.target.value); if (v != null && v >= 0) onSet(decimal ? round(v, 2) : Math.round(v)); },
+    onkeydown: (ev) => { if (ev.key === 'Enter') ev.target.blur(); },
+  });
+  const body = [];
+  for (let i = 0; i < rows; i++) {
+    const has = i < e.sets.length;
+    const last = hist.last && hist.last.sets[i];
+    const best = hist.best[i];
+    const cur = has ? { w: e.sets[i], r: e.reps[i] } : null;
+    const pr = cur && best && cur.w != null && cur.r != null && setVol(cur) > setVol(best);
+    body.push(h('div', { class: `set-line${has ? '' : ' ghost'}${pr ? ' pr' : ''}` },
+      h('span', { class: 'set-nr' }, i + 1),
+      has ? h('span', { class: 'set-now' },
+        numInput(cur.w, `Satz ${i + 1} kg`, (v) => setSetAt(date, ex, i, { w: v }), true),
+        h('i', {}, '×'),
+        numInput(cur.r, `Satz ${i + 1} Wdh`, (v) => setSetAt(date, ex, i, { r: Math.max(1, v) }), false))
+        : h('button', { type: 'button', class: 'set-add', onclick: () => addNextSet(date, ex) }, '+ eintragen'),
+      h('button', { type: 'button', class: 'set-ref', disabled: !last || last.w == null, onclick: () => { haptic(); todayUi.lastExercise = ex.id; setSetAt(date, ex, i, { w: last.w, r: last.r }); } }, fmtSet(last)),
+      h('button', { type: 'button', class: 'set-ref best', disabled: !best, onclick: () => { haptic(); todayUi.lastExercise = ex.id; setSetAt(date, ex, i, { w: best.w, r: best.r }); } }, pr ? 'Rekord!' : fmtSet(best))));
+  }
+  return h('div', { class: 'ex-card open' },
+    head,
+    h('div', { class: 'set-table' },
+      h('div', { class: 'set-line labels' }, h('span', {}, '#'), h('span', {}, 'Heute  kg × Wdh'), h('span', {}, hist.last ? `Zuletzt ${formatDateShort(hist.last.date)}` : 'Zuletzt'), h('span', {}, 'Bestes')),
+      body),
+    h('div', { class: 'ex-actions' },
+      h('button', { type: 'button', class: 'btn', onclick: () => addNextSet(date, ex) }, '+ Satz'),
+      e.sets.length ? h('button', { type: 'button', class: 'btn', onclick: () => removeSet(date, ex) }, '− Satz') : null,
+      h('button', { type: 'button', class: 'icon-btn small', 'aria-label': `${ex.name} entfernen`, onclick: () => { if (confirm(`${ex.name} mit allen ${e.sets.length} Sätzen entfernen?`)) removeStrength(date, ex); } }, '🗑')),
+    volLast ? h('p', { class: 'hint ex-vol' }, `Volumen heute ${fmtNum(Math.round(volToday))} kg · letztes Mal ${fmtNum(Math.round(volLast))} kg${volToday > volLast ? ' ↑' : ''}`) : null);
+}
+
 function strengthPanel(date, day) {
   const done = day.strength || [];
   const todayDays = done.map((e) => (config.exercises.find((x) => x.id === e.id) || {}).day).filter(Boolean);
@@ -1926,58 +1995,10 @@ function strengthPanel(date, day) {
       type: 'button', class: chosen === k ? 'on' : '', onclick: () => { todayUi.strengthDay = k; softRender(); },
     }, label))),
 
-    done.length ? h('div', { class: 'sets-list' }, done.map((e) => {
+    done.length ? h('div', { class: 'ex-list' }, done.map((e) => {
       const ex = config.exercises.find((x) => x.id === e.id) || { id: e.id, name: e.id, step: 5 };
-      const last = e.sets[e.sets.length - 1];
-      const lastRep = (e.reps || [])[e.sets.length - 1];
-      const step = ex.step || 5;
-      const unknown = last == null;
-      const input = unknown ? h('input', {
-        type: 'text', inputmode: 'decimal', placeholder: 'kg', class: 'kg-input', 'aria-label': `Gewicht ${ex.name}`,
-        onchange: (ev) => { const v = parseNum(ev.target.value); if (v != null && v >= 0) setWeight(date, ex, round(v, 1)); },
-        onkeydown: (ev) => { if (ev.key === 'Enter') ev.target.blur(); },
-      }) : null;
-      if (unknown && todayUi.lastExercise === ex.id) setTimeout(() => { if (input && document.body.contains(input)) input.focus(); }, 60);
-      return h('div', { class: `set-row${todayUi.lastExercise === ex.id ? ' current' : ''}` },
-        h('div', { class: 'set-info' },
-          h('div', { class: 'set-title' }, h('b', {}, ex.name),
-            h('button', { type: 'button', class: 'icon-btn small', 'aria-label': `${ex.name} komplett entfernen`, onclick: () => { if (confirm(`${ex.name} mit allen ${e.sets.length} Sätzen entfernen?`)) removeStrength(date, ex); } }, '🗑')),
-          h('span', { class: 'set-pills' }, e.sets.map((w, i) => h('button', {
-            type: 'button', class: 'pill', 'aria-label': `Satz ${i + 1} entfernen`,
-            onclick: () => { if (confirm(`Satz ${i + 1} entfernen?`)) removeStrength(date, ex, i); },
-          }, `${w == null ? '?' : w === 0 ? 'KG' : fmtNum(w, w % 1 ? 1 : 0)}${(e.reps || [])[i] != null ? `×${e.reps[i]}` : ''}`)))),
-        unknown ? input : h('div', { class: 'kg-btns' },
-          h('button', { type: 'button', onclick: () => setWeight(date, ex, Math.max(0, round(last - step, 1))) }, `−${fmtNum(step, step % 1 ? 1 : 0)}`),
-          todayUi.kgEdit === ex.id ? (() => {
-            const inp = h('input', {
-              type: 'text', inputmode: 'decimal', class: 'kg-input', value: fmtNum(last, last % 1 ? 1 : 0), 'aria-label': `Gewicht ${ex.name}`,
-              onchange: (ev) => { const v = parseNum(ev.target.value); todayUi.kgEdit = null; if (v != null && v >= 0) setWeight(date, ex, round(v, 2)); else softRender(); },
-              onblur: () => { if (todayUi.kgEdit === ex.id) { todayUi.kgEdit = null; softRender(); } },
-              onkeydown: (ev) => { if (ev.key === 'Enter') ev.target.blur(); },
-            });
-            setTimeout(() => { if (document.body.contains(inp)) { inp.focus(); inp.select(); } }, 40);
-            return inp;
-          })() : h('button', { type: 'button', class: 'kg-val', title: 'Tippen = Gewicht genau eingeben', onclick: () => { todayUi.kgEdit = ex.id; softRender(); } }, fmtKg(last)),
-          h('button', { type: 'button', onclick: () => setWeight(date, ex, round(last + step, 1)) }, `+${fmtNum(step, step % 1 ? 1 : 0)}`),
-          h('button', { type: 'button', onclick: () => setWeight(date, ex, round(last + step * 2, 1)) }, `+${fmtNum(step * 2, (step * 2) % 1 ? 1 : 0)}`)),
-        lastRep != null ? h('div', { class: 'kg-btns reps' },
-          h('button', { type: 'button', 'aria-label': 'Eine Wiederholung weniger', onclick: () => setReps(date, ex, lastRep - 1) }, '−1'),
-          h('span', {}, `${lastRep} Wdh`),
-          h('button', { type: 'button', 'aria-label': 'Eine Wiederholung mehr', onclick: () => setReps(date, ex, lastRep + 1) }, '+1')) : null,
-        (() => {
-          const hist = exHistory(ex, date);
-          if (!hist.last && !hist.best) return null;
-          const sug = suggestWeight(ex, hist);
-          const use = (w) => () => { haptic(); setWeight(date, ex, w); };
-          return h('div', { class: 'set-hist' },
-            hist.last ? h('span', {}, h('small', {}, `Zuletzt ${formatDateShort(hist.last.date)}`), hist.last.sets.map(([w, r]) => `${kgTxt(w)}${r != null ? `×${r}` : ''}`).join(' · ')) : null,
-            h('span', { class: 'hist-btns' },
-              sug && sug.w > 0 ? h('button', { type: 'button', class: `hist-btn${sug.up ? ' up' : ''}`, onclick: use(sug.w) }, sug.up ? `↑ ${kgTxt(sug.w)} kg` : `= ${kgTxt(sug.w)} kg`) : null,
-              hist.best && hist.best.w > 0 ? h('button', { type: 'button', class: 'hist-btn', onclick: use(hist.best.w), title: `Bestwert vom ${formatDateShort(hist.best.date)}` },
-                `Max ${kgTxt(hist.best.w)}${hist.best.r != null ? `×${hist.best.r}` : ''}`) : null));
-        })());
-    })) : h('p', { class: 'hint' }, 'Tap auf eine Übung = 1 Satz mit deinem üblichen Gewicht. Langer Druck = Satz zurück.'),
-    done.length ? h('p', { class: 'hint' }, 'kg antippen = genau eingeben · ↑ = Vorschlag fürs Steigern · Max = dein Bestwert · Satz antippen = löschen') : null,
+      return exerciseCard(date, ex, e);
+    })) : h('p', { class: 'hint' }, 'Übung antippen = Satz 1 mit den Werten vom letzten Mal. Danach Satz für Satz eintragen.'),
 
     groups.map((g) => [
       h('p', { class: 'subhead' }, g === 'legs' ? `Beine · ${legSets} Sätze heute` : MUSCLE_GROUPS[g]),
@@ -1986,10 +2007,8 @@ function strengthPanel(date, day) {
         const cur = n ? done.find((e) => e.id === ex.id) : null;
         const kg = cur ? cur.sets.slice(-1)[0] : lastWeight(ex, date);
         const reps = cur && cur.reps ? cur.reps.slice(-1)[0] : lastReps(ex, date);
-        const best = exHistory(ex, date).best;
-        const maxTxt = best && best.w > 0 && kg != null && best.w > kg ? ` · max ${kgTxt(best.w)}` : '';
-        return foodChip(ex.name, `${fmtKg(kg)}${kg != null ? ` × ${reps}` : ''}${maxTxt}`, n,
-          () => addSet(date, ex), () => removeSet(date, ex));
+        return foodChip(ex.name, `${fmtKg(kg)}${kg != null ? ` × ${reps}` : ''}`, n,
+          () => { if (n) { todayUi.lastExercise = ex.id; softRender(); } else addNextSet(date, ex); }, () => removeSet(date, ex));
       })),
     ]),
     done.length ? h('button', {
