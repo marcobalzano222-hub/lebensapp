@@ -775,3 +775,23 @@ textarea.read-note { width: 100%; min-height: 84px; padding: 10px 12px; border-r
 .ex-actions { display: flex; gap: 8px; align-items: center; padding: 10px; }
 .ex-actions .btn { flex: 1; }
 .ex-vol { margin: 0 10px 10px; }
+
+/* Mobility */
+.mob-tiles { margin-top: 12px; }
+.mob-label { display: block; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; margin: 0 0 6px 2px; }
+.mob-tiles .train-tiles { grid-template-columns: repeat(2, 1fr); }
+.mob-panel { margin-top: 12px; }
+.mob-panel h3 { margin: 0 0 8px; }
+.mob-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 8px 0; font-size: 14px; }
+.mob-box.warn { border-left: 4px solid var(--pending); }
+.mob-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); margin: 8px 0; overflow: hidden; }
+.mob-head { display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 12px; background: none; border: 0; color: inherit; text-align: left; font: inherit; cursor: pointer; min-height: var(--tap); }
+.mob-num { flex: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: 14px; }
+.mob-title { flex: 1; }
+.mob-title small { display: block; color: var(--muted); font-size: 12px; }
+.mob-card .chev { transition: transform .15s; color: var(--muted); }
+.mob-card.open .chev { transform: rotate(90deg); }
+.mob-body img { display: block; width: 100%; background: #fff; }
+.mob-body ol { margin: 10px 0; padding: 0 14px 0 32px; font-size: 15px; }
+.mob-body li { margin: 6px 0; }
+.mob-note { color: var(--pending); font-size: 13px; padding: 0 14px 12px; margin: 0; }

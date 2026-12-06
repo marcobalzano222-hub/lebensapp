@@ -975,6 +975,7 @@ function refreshFromRemote() {
       try { if (await ensureNotes()) changed = true; } catch { /* Notizen sind optional */ }
       try { if (await ensureHistory()) changed = true; } catch { /* Historie ist optional */ }
       try { if (await ensureBooks()) changed = true; } catch (e) { console.warn('Bücher:', e.message); }
+      try { if (await ensureMobility()) changed = true; } catch (e) { console.warn('Mobility:', e.message); }
       const today = logicalToday();
       if (await ensureDays(addDays(today, -14), today)) changed = true;
       Sync.offline = false;
@@ -1433,6 +1434,8 @@ function viewSetup() {
       ] : null,
       h('p', { class: 'hint' }, 'Training zählt nur, was du selbst in der App einträgst – Workouts aus Apple Health werden nicht übernommen.'),
     ]),
+
+    setupGroup('mobility', 'Mobility', (() => { const n = Object.keys(mobMem).length; return n ? `${n} ${n === 1 ? 'Routine' : 'Routinen'}` : 'keine'; })(), mobilitySetup()),
 
     setupGroup('books', 'Bücher', (() => { const n = Object.keys(bookMem).length; return n ? `${n} ${n === 1 ? 'Buch' : 'Bücher'}` : 'keine'; })(), booksSetup()),
 
@@ -2044,6 +2047,7 @@ function trainingBlock(date, day) {
     return min ? `${min} min` : `${mine.length}×`;
   };
   const open = types.find((t) => t.id === todayUi.trainOpen);
+  const mobOpen = typeof todayUi.trainOpen === 'string' && todayUi.trainOpen.startsWith('mob:') ? todayUi.trainOpen.slice(4) : null;
   return h('div', { class: 'block' },
     h('div', { class: 'train-tiles' }, types.map((t) => h('button', {
       type: 'button', class: `tile${summary(t) ? ' on' : ''}${open === t ? ' open' : ''}`,
@@ -2055,6 +2059,8 @@ function trainingBlock(date, day) {
     open && open.id !== 'strength' ? h('div', { class: 'presets' },
       (open.presetsMin || []).map((min) => h('button', { type: 'button', class: 'btn', onclick: () => add({ id: open.id, min }) }, `${min} min`)),
       open.type !== 'minutes' ? h('button', { type: 'button', class: 'btn', onclick: () => add({ id: open.id }) }, 'ohne Zeit') : null) : null,
+    mobilityTiles(mobOpen, (id) => { todayUi.trainOpen = mobOpen === id ? null : `mob:${id}`; softRender(); }),
+    mobOpen ? mobilityPanel(mobOpen) : null,
     entries.length ? h('div', { class: 'chips' }, entries.map((e, i) => {
       const t = config.training.find((x) => x.id === e.id);
       return h('span', { class: 'chip' },
