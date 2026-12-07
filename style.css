@@ -802,3 +802,12 @@ textarea.read-note { width: 100%; min-height: 84px; padding: 10px 12px; border-r
 .fin-pos { color: var(--accent); }
 .fin-rows .row-main { gap: 10px; font-variant-numeric: tabular-nums; }
 .fin-d { min-width: 46px; }
+
+/* ---------- Kompass ---------- */
+.kompass-prev { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border-left: 3px solid var(--accent); background: var(--surface); }
+.kompass-prev p { margin: 4px 0 0; font-size: 15px; line-height: 1.4; white-space: pre-wrap; }
+.kompass-ok { display: flex; gap: 8px; margin-top: 8px; }
+.kompass-ok .btn { flex: 1 1 0; }
+.kompass-q { font-size: 14px; margin: 12px 0 0; }
+.kompass-q:first-of-type { margin-top: 2px; }
+.kompass-open { display: block; margin: 4px 0 0; }

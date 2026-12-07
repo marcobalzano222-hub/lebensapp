@@ -2666,6 +2666,7 @@ function viewToday() {
     h('div', { class: `checkin${paused ? ' paused' : ''}` },
       paused ? h('p', { class: 'paused-note' }, 'Pause-Tag: zählt nicht in Durchschnitte und Wochenziele. Eingaben sind trotzdem möglich.') : null,
       programCard(date),
+      kompassSection(date),
       healthButton(date, today),
       lastNightSection(date),
       finanzSection(date),
@@ -3955,7 +3956,7 @@ function exportForClaude(weeks = 8) {
   const counters = config.counters.filter(isActive);
   cols.push(...counters.map((c) => c.id));
   const moods = metrics.filter((m) => m.type === 'scale10');
-  cols.push('tags', ...moods.map((m) => `note_${m.id}`));
+  cols.push('tags', ...moods.map((m) => `note_${m.id}`), 'fokus', 'fokus_ok', 'gelungen', 'nicht_wie_gewollt', 'morgen_besser');
   cols.push('kcal', 'protein', 'fat', 'carbs', 'foods', 'strength', ...training.map((t) => `${t.id}${t.type === 'minutes' ? '_min' : ''}`),
     'steps', 'sleep_min', 'deep_min', 'rem_min', 'resting_hr', 'hrv_ms');
   const rows = [cols.join(',')];
@@ -3974,6 +3975,8 @@ function exportForClaude(weeks = 8) {
     const q = (t) => (t ? `"${String(t).replace(/"/g, "'").replace(/\s*\n\s*/g, ' / ')}"` : '');
     r.push(q((day.tags || []).map((id) => (config.dayTags.find((t) => t.id === id) || { name: id }).name).join('; ')),
       ...moods.map((m) => q((day.notes || {})[m.id])));
+    const kp = day.kompass || {};
+    r.push(q(kp.fokus), kp.fokusOk === true ? 1 : kp.fokusOk === false ? 0 : '', q(kp.gut), q(kp.nicht), q(kp.morgen));
     const foods = [...Object.entries(day.recipes || {}).map(([id, k]) => `${(config.recipes.find((x) => x.id === id) || { name: id }).name} ${k}x`),
       ...Object.entries(day.foods || {}).map(([id, k]) => `${(config.foods.find((x) => x.id === id) || { name: id }).name} ${k}x`)].join('; ');
     r.push(n.any ? Math.round(n.kcal) : '', n.any ? Math.round(n.protein) : '', n.any ? Math.round(n.fat) : '', n.any ? Math.round(n.carbs) : '', foods ? `"${foods.replace(/"/g, '')}"` : '',
@@ -3991,6 +3994,7 @@ function exportForClaude(weeks = 8) {
     'strength = Krafttraining: Übung mit kg x Wiederholungen je Satz (z. B. Latzug 80x10 80x10 85x8 = 3 Sätze)',
     'kcal, protein, fat, carbs = Tagessumme (g); foods = gegessene Lebensmittel/Rezepte mit Anzahl Einheiten; Ziel: wenig Carbs',
     'tags = besondere Markierungen des Tages (z. B. Koffeinverzicht, Durchfall); note_<x> = freie Notiz zu Körper/Geist',
+    'fokus = das Eine, das an dem Tag zählen sollte (fokus_ok 1 geschafft, 0 nicht); gelungen / nicht_wie_gewollt / morgen_besser = Abendprüfung',
     'pause = Pause-Tag (krank, Reise …) – bei Auswertungen ausklammern',
   ];
   const goals = [
