@@ -976,6 +976,7 @@ function refreshFromRemote() {
       try { if (await ensureHistory()) changed = true; } catch { /* Historie ist optional */ }
       try { if (await ensureBooks()) changed = true; } catch (e) { console.warn('Bücher:', e.message); }
       try { if (await ensureMobility()) changed = true; } catch (e) { console.warn('Mobility:', e.message); }
+      try { if (await ensureFinanzen()) changed = true; } catch (e) { console.warn('Finanzen:', e.message); }
       const today = logicalToday();
       if (await ensureDays(addDays(today, -14), today)) changed = true;
       Sync.offline = false;
@@ -1436,6 +1437,8 @@ function viewSetup() {
     ]),
 
     setupGroup('mobility', 'Mobility', (() => { const n = Object.keys(mobMem).length; return n ? `${n} ${n === 1 ? 'Routine' : 'Routinen'}` : 'keine'; })(), mobilitySetup()),
+
+    setupGroup('finanzen', 'Finanzen', (() => { const m = finLoad(); return m ? `Stand ${fDat(m.data.stand)}` : 'keine'; })(), finanzSetup()),
 
     setupGroup('books', 'Bücher', (() => { const n = Object.keys(bookMem).length; return n ? `${n} ${n === 1 ? 'Buch' : 'Bücher'}` : 'keine'; })(), booksSetup()),
 
@@ -2665,6 +2668,7 @@ function viewToday() {
       programCard(date),
       healthButton(date, today),
       lastNightSection(date),
+      finanzSection(date),
       section('measures', 'Messwerte', countSum('measures'), measures.map((m) => metricBlock(m, date))),
       section('habits', 'Gewohnheiten', countSum('habits'), [
         p1Habits.length ? h('div', { class: 'tiles' }, p1Habits.map((x) => boolTile(x, date, null, false))) : null,

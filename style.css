@@ -795,3 +795,10 @@ textarea.read-note { width: 100%; min-height: 84px; padding: 10px 12px; border-r
 .mob-body ol { margin: 10px 0; padding: 0 14px 0 32px; font-size: 15px; }
 .mob-body li { margin: 6px 0; }
 .mob-note { color: var(--pending); font-size: 13px; padding: 0 14px 12px; margin: 0; }
+
+/* Finanzen (Heute) */
+.fin-main .value { color: var(--accent); }
+.fin-main.neg .value, .fin-neg { color: var(--danger, #c0392b); }
+.fin-pos { color: var(--accent); }
+.fin-rows .row-main { gap: 10px; font-variant-numeric: tabular-nums; }
+.fin-d { min-width: 46px; }
