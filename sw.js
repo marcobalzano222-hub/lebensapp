@@ -1,6 +1,6 @@
 // Service Worker: App-Shell Cache-First, GitHub-API Network-Only.
 // Bei jedem Release CACHE_VERSION erhöhen, damit Updates ankommen.
-const CACHE_VERSION = 'lebensapp-v36';
+const CACHE_VERSION = 'lebensapp-v37';
 
 const SHELL = [
   './',
@@ -9,6 +9,7 @@ const SHELL = [
   './books.js',
   './mobility.js',
   './finanzen.js',
+  './kompass.js',
   './style.css',
   './manifest.json',
   './icons/icon-192.png',
